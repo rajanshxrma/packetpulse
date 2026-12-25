@@ -83,3 +83,5 @@ Early - the histogram is real, tested, and benchmarked; the receiver and synthet
 real and build on Linux. Next: swap `epoll` for `io_uring` on the receive path and compare the
 two under the same synthetic load, which is the actual comparison the project's own name
 promises and hasn't delivered yet.
+
+If you found this useful, consider starring the repo. It helps other people find it.
