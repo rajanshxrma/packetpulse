@@ -5,15 +5,15 @@
 #include <atomic>
 #include <bit>
 #include <cstdint>
+#include <numeric>
 
 namespace packetpulse {
 
 // Log2-bucketed latency histogram, nanosecond resolution. Each bucket i covers
-// [2^i, 2^(i+1)) nanoseconds - about 1ns to ~1.1s of range across 64 buckets, which comfortably
-// covers everything from a cache-hit fast path to a genuinely stalled packet. Recording is a
-// single atomic increment on the bucket index (std::countl_zero on the value), so it's cheap
-// enough to call on every packet on the hot path without visibly perturbing the number it's
-// measuring.
+// [2^i, 2^(i+1)) nanoseconds, so 64 buckets cover every 64-bit value: 1ns is bucket 0 and one
+// second falls in bucket 29. Recording is a single atomic increment on the bucket index
+// (std::countl_zero on the value); the total is summed from the buckets when somebody asks, so
+// the hot path never touches a counter that every thread shares.
 class LatencyHistogram {
 public:
     static constexpr int kBuckets = 64;
@@ -21,26 +21,28 @@ public:
     void record(uint64_t nanoseconds) noexcept {
         const int bucket = bucket_for(nanoseconds);
         buckets_[static_cast<size_t>(bucket)].fetch_add(1, std::memory_order_relaxed);
-        count_.fetch_add(1, std::memory_order_relaxed);
     }
 
-    uint64_t count() const noexcept { return count_.load(std::memory_order_relaxed); }
+    uint64_t count() const noexcept { return total(snapshot()); }
 
     // Approximate percentile: returns the lower bound of the bucket containing the requested
     // percentile. Off by at most 2x (the bucket's own width) - fine for "is p99 in the hundreds
     // of nanoseconds or the tens of microseconds" style questions, which is what this is for.
     uint64_t percentile(double p) const noexcept {
-        const uint64_t total = count();
-        if (total == 0) return 0;
+        // one snapshot for both the total and the walk, so samples recorded meanwhile can't
+        // push the target past the last bucket
+        const auto counts = snapshot();
+        const uint64_t samples = total(counts);
+        if (samples == 0) return 0;
 
         // max(1, ...): truncating total*p to an integer rounds down to 0 whenever total is
         // small (e.g. total=1, p=0.5 -> 0), which would satisfy "cumulative >= target" at the
         // very first bucket even if it's empty, before any real sample has been counted. A
         // percentile query always means "after seeing at least one real sample", never zero.
-        const uint64_t target = std::max<uint64_t>(1, static_cast<uint64_t>(static_cast<double>(total) * p));
+        const uint64_t target = std::max<uint64_t>(1, static_cast<uint64_t>(static_cast<double>(samples) * p));
         uint64_t cumulative = 0;
         for (int i = 0; i < kBuckets; ++i) {
-            cumulative += buckets_[static_cast<size_t>(i)].load(std::memory_order_relaxed);
+            cumulative += counts[static_cast<size_t>(i)];
             if (cumulative >= target) {
                 return uint64_t{1} << i;
             }
@@ -54,7 +56,6 @@ public:
 
     void reset() noexcept {
         for (auto& b : buckets_) b.store(0, std::memory_order_relaxed);
-        count_.store(0, std::memory_order_relaxed);
     }
 
     static int bucket_for(uint64_t nanoseconds) noexcept {
@@ -64,8 +65,19 @@ public:
     }
 
 private:
+    using Counts = std::array<uint64_t, kBuckets>;
+
+    Counts snapshot() const noexcept {
+        Counts counts;
+        for (size_t i = 0; i < counts.size(); ++i) counts[i] = buckets_[i].load(std::memory_order_relaxed);
+        return counts;
+    }
+
+    static uint64_t total(const Counts& counts) noexcept {
+        return std::accumulate(counts.begin(), counts.end(), uint64_t{0});
+    }
+
     std::array<std::atomic<uint64_t>, kBuckets> buckets_{};
-    std::atomic<uint64_t> count_{0};
 };
 
 }  // namespace packetpulse

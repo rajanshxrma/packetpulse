@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <thread>
+#include <vector>
+
 #include "packetpulse/latency_histogram.hpp"
 
 using packetpulse::LatencyHistogram;
@@ -55,4 +58,20 @@ TEST(LatencyHistogram, ClampsToMaxBucketForHugeValues) {
     h.record(~0ull);  // largest possible uint64_t
     EXPECT_EQ(h.count(), 1u);
     EXPECT_GT(h.p50(), 0u);
+}
+
+TEST(LatencyHistogram, OneSecondIsBucket29) {
+    EXPECT_EQ(LatencyHistogram::bucket_for(1'000'000'000), 29);
+}
+
+TEST(LatencyHistogram, NoSampleIsLostWhenThreadsShareIt) {
+    LatencyHistogram h;
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4; ++t) {
+        threads.emplace_back([&h] {
+            for (uint64_t i = 1; i <= 100'000; ++i) h.record(i);
+        });
+    }
+    for (auto& t : threads) t.join();
+    EXPECT_EQ(h.count(), 400'000u);
 }

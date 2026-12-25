@@ -21,7 +21,7 @@ join, a real single-fd `epoll` event loop, and a real histogram recording real
 measure yourself on any Linux machine.
 
 It comes after [corecache](https://github.com/rajanshxrma/corecache), my concurrent cache. The
-histogram here is lock-free: recording a sample is two relaxed atomic increments on the hot
+histogram here is lock-free: recording a sample is one relaxed atomic increment on the hot
 path, nothing more.
 
 ## Architecture
@@ -42,7 +42,7 @@ flowchart LR
   the socket with a single-fd `epoll` instance. Linux-only, deliberately - this is the actual
   kernel-level fast path, not a portable abstraction that would hide it.
 - **`include/packetpulse/latency_histogram.hpp`** - a log2-bucketed histogram (64 buckets, from
-  1ns up past 1s). Recording a sample is two relaxed atomic increments - the measurement barely
+  1ns up past 1s). Recording a sample is one relaxed atomic increment - the measurement barely
   disturbs the thing it's measuring.
 - **`src/main.cpp`** - the receiver binary: reads packets, records `recv_ts - exchange_ts` into
   the histogram, prints p50/p99/p999 and sequence-gap count once a second.
