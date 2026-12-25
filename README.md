@@ -18,11 +18,11 @@ path where every microsecond of jitter matters, and how you'd actually prove you
 fast instead of just claiming it. This project answers all three: a real `IP_ADD_MEMBERSHIP`
 join, a real single-fd `epoll` event loop, and a real histogram recording real
 `recv_timestamp - exchange_timestamp` latency under synthetic load, with percentiles you can
-point to instead of a number you made up.
+measure yourself on any Linux machine.
 
-It also builds directly on [corecache](https://github.com/rajanshxrma/corecache)'s lock-free
-concurrency work - the histogram here uses the same "an atomic increment on the hot path,
-nothing more" discipline corecache's read path does, just applied to a different problem.
+It comes after [corecache](https://github.com/rajanshxrma/corecache), my concurrent cache. The
+histogram here is lock-free: recording a sample is two relaxed atomic increments on the hot
+path, nothing more.
 
 ## Architecture
 
@@ -41,9 +41,9 @@ flowchart LR
 - **`include/packetpulse/multicast_receiver.hpp`** - joins a UDP multicast group and registers
   the socket with a single-fd `epoll` instance. Linux-only, deliberately - this is the actual
   kernel-level fast path, not a portable abstraction that would hide it.
-- **`include/packetpulse/latency_histogram.hpp`** - a log2-bucketed histogram (64 buckets, ~1ns
-  to ~1.1s of range). Recording a sample is one atomic increment - the measurement doesn't
-  meaningfully perturb the thing it's measuring.
+- **`include/packetpulse/latency_histogram.hpp`** - a log2-bucketed histogram (64 buckets, from
+  1ns up past 1s). Recording a sample is two relaxed atomic increments - the measurement barely
+  disturbs the thing it's measuring.
 - **`src/main.cpp`** - the receiver binary: reads packets, records `recv_ts - exchange_ts` into
   the histogram, prints p50/p99/p999 and sequence-gap count once a second.
 - **`examples/synthetic_feed.cpp`** - a load generator publishing the same packet layout at a
